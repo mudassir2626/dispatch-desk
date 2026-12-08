@@ -1,0 +1,191 @@
+<header class="topbar">
+  <div class="brand">Dispatch Desk</div>
+
+  <div class="freshness">
+    @if (store.lastUpdated(); as updated) {
+      <span class="live-dot" [class.loading]="store.loading()"></span>
+      Updated {{ updated | date: 'HH:mm:ss' }} &middot; auto-refresh every {{ pollSeconds }} s
+    } @else {
+      Loading...
+    }
+    <button type="button" class="btn btn-small" (click)="store.refresh()">Refresh now</button>
+  </div>
+
+  @if (session.me(); as me) {
+    <div class="who">
+      <strong>{{ me.name }}</strong>
+      <span class="badge role-{{ me.role.toLowerCase() }}">{{ me.role }}</span>
+      @if (me.permissions.canResetDemo) {
+        <button type="button" class="btn btn-small" (click)="resetDemo()" title="Recreate drivers and deliveries relative to now">Reset demo data</button>
+      }
+      <button type="button" class="btn btn-small" (click)="switchUser()">Switch user</button>
+    </div>
+  }
+</header>
+
+@if (store.error()) {
+  <div class="alert alert-error page-alert">{{ store.error() }} (retrying automatically)</div>
+}
+
+@if (session.isReadOnly()) {
+  <div class="alert alert-info page-alert">Read-only access: you can see the board and delivery history, but cannot change anything.</div>
+}
+
+<main class="layout">
+  <section class="main-col">
+    @if (store.board(); as board) {
+      <div class="summary">
+        <div class="stat stat-danger"><span>{{ board.summary.late }}</span>Late</div>
+        <div class="stat stat-warning"><span>{{ board.summary.atRisk }}</span>At risk</div>
+        <div class="stat stat-danger"><span>{{ board.summary.needsAttention }}</span>Driver unavailable</div>
+        <div class="stat"><span>{{ board.summary.pending }}</span>Pending</div>
+        <div class="stat"><span>{{ board.summary.assigned }}</span>Assigned</div>
+        <div class="stat"><span>{{ board.summary.inTransit }}</span>In transit</div>
+        <div class="stat stat-success"><span>{{ board.summary.deliveredLast24h }}</span>Delivered (24 h)</div>
+      </div>
+    }
+
+    <div class="toolbar">
+      <div class="tabs">
+        @for (v of views; track v.value) {
+          <button type="button" class="tab" [class.active]="store.view() === v.value" (click)="store.setView(v.value)">{{ v.label }}</button>
+        }
+      </div>
+      @if (session.canDispatch()) {
+        <button type="button" class="btn btn-primary" (click)="openCreate()">+ New delivery</button>
+      }
+    </div>
+
+    <section class="card table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Delivery</th>
+            <th>Destination</th>
+            <th>Promised</th>
+            <th>Status</th>
+            <th>Timeliness</th>
+            <th>Driver</th>
+            <th>Attention</th>
+            <th class="actions-col">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (d of store.board()?.deliveries ?? []; track d.id) {
+            <tr [class]="rowClass(d)" [class.selected]="panelDelivery()?.id === d.id">
+              <td class="nowrap"><strong>{{ d.reference }}</strong></td>
+              <td>{{ d.destination }}</td>
+              <td class="nowrap">
+                {{ d.promisedAt | date: 'MMM d, HH:mm' }}
+                @if (d.status === 'Delivered') {
+                  <div class="muted small">delivered {{ d.deliveredAt | date: 'HH:mm' }}</div>
+                } @else {
+                  <div class="small" [class.text-danger]="d.minutesToPromise < 0">{{ relativePromise(d) }}</div>
+                }
+              </td>
+              <td><span class="badge status-{{ d.status.toLowerCase() }}">{{ d.statusLabel }}</span></td>
+              <td><span class="badge tl-{{ d.timeliness }}">{{ timelinessLabels[d.timeliness] }}</span></td>
+              <td>
+                @if (d.driver; as driver) {
+                  {{ driver.name }}
+                  @if (driver.availability === 'Unavailable') {
+                    <span class="badge danger">unavailable</span>
+                  }
+                } @else {
+                  <span class="muted">-</span>
+                }
+              </td>
+              <td>
+                @for (f of d.flags; track f.code) {
+                  <span class="flag flag-{{ f.severity }}">{{ f.label }}</span>
+                }
+              </td>
+              <td class="actions-col">
+                @if (d.actions.canAssign) {
+                  <button type="button" class="btn btn-small btn-primary" (click)="open('assign', d)">Assign</button>
+                }
+                @if (d.actions.canReassign) {
+                  <button type="button" class="btn btn-small" (click)="open('assign', d)">Reassign</button>
+                }
+                @if (d.actions.canHandover) {
+                  <button type="button" class="btn btn-small btn-warning" (click)="open('assign', d)">Handover</button>
+                }
+                @if (d.actions.canUnassign) {
+                  <button type="button" class="btn btn-small" (click)="open('unassign', d)">Unassign</button>
+                }
+                @if (d.actions.canStartTrip) {
+                  <button type="button" class="btn btn-small" [disabled]="busyId() === d.id" (click)="changeStatus(d, 'InTransit')">Start trip</button>
+                }
+                @if (d.actions.canMarkDelivered) {
+                  <button type="button" class="btn btn-small btn-success" [disabled]="busyId() === d.id" (click)="changeStatus(d, 'Delivered')">Mark delivered</button>
+                }
+                @if (d.actions.driverChangeBlockedReason && !d.actions.canHandover) {
+                  <span class="lock" [title]="d.actions.driverChangeBlockedReason">&#128274;</span>
+                }
+                <button type="button" class="btn btn-small btn-link" (click)="open('history', d)">History</button>
+              </td>
+            </tr>
+          } @empty {
+            <tr><td colspan="8" class="muted center">{{ store.board() ? 'No deliveries in this view.' : 'Loading...' }}</td></tr>
+          }
+        </tbody>
+      </table>
+    </section>
+
+    <p class="muted small legend">
+      Rows are sorted: <span class="flag flag-danger">late</span> first, then
+      <span class="flag flag-danger">driver unavailable</span>, then <span class="flag flag-warning">at risk</span>
+      (due within 30 min), then by promised time. &#128274; = driver cannot be changed (hover for the reason).
+    </p>
+  </section>
+
+  <aside class="side-col">
+    <!-- keyed so the panel is re-created (fresh form + version) when another delivery/panel is opened -->
+    @for (key of [panelKey()]; track key) {
+    @switch (panel()?.kind) {
+      @case ('create') {
+        <section class="card panel">
+          <app-create-delivery-panel
+            (saved)="onSaved($event.reference + ' created.')"
+            (cancelled)="closePanel()" />
+        </section>
+      }
+      @case ('assign') {
+        @if (panelDelivery(); as d) {
+          <section class="card panel">
+            <app-assign-panel
+              [delivery]="d"
+              [drivers]="store.drivers()"
+              (saved)="onSaved(assignedMessage($event))"
+              (conflicted)="onConflict($event)"
+              (cancelled)="closePanel()" />
+          </section>
+        }
+      }
+      @case ('unassign') {
+        @if (panelDelivery(); as d) {
+          <section class="card panel">
+            <app-unassign-panel
+              [delivery]="d"
+              (saved)="onSaved($event.reference + ' moved back to Pending.')"
+              (conflicted)="onConflict($event)"
+              (cancelled)="closePanel()" />
+          </section>
+        }
+      }
+      @case ('history') {
+        @if (panelDelivery(); as d) {
+          <section class="card panel">
+            <app-history-panel [delivery]="d" (closed)="closePanel()" />
+          </section>
+        }
+      }
+    }
+    }
+
+    <app-drivers-panel
+      [drivers]="store.drivers()"
+      [canManage]="session.isSupervisor()"
+      (changed)="store.refresh()" />
+  </aside>
+</main>

@@ -1,0 +1,124 @@
+### Dispatch Desk API - role-based manual tests (Visual Studio / VS Code REST Client / Rider)
+### Seeded users: 1 = Sara (Dispatcher), 2 = Hamza (Dispatcher), 3 = Ahmed (Supervisor), 4 = Ayesha (Support)
+### Seeded drivers (ids in creation order): 1 Ali, 2 Bilal, 3 Sana, 4 Usman (unavailable), 5 Zainab, 6 Fahad (unavailable)
+### Tip: after "Reset demo data", ids change - call GET /api/deliveries and GET /api/drivers first.
+
+@api = http://localhost:5080/api
+@dispatcher = 1
+@supervisor = 3
+@support = 4
+
+### Sign-in list (anonymous)
+GET {{api}}/users
+
+### Who am I + permissions
+GET {{api}}/me
+X-User-Id: {{supervisor}}
+
+### No user header -> 401
+GET {{api}}/deliveries
+
+### Board (late first)
+GET {{api}}/deliveries?view=active
+X-User-Id: {{dispatcher}}
+
+### Drivers
+GET {{api}}/drivers
+X-User-Id: {{dispatcher}}
+
+### History of delivery 8 (reassigned, then delivered)
+GET {{api}}/deliveries/8/history
+X-User-Id: {{support}}
+
+### Create delivery (validation: destination 5-200 chars, promised time in the future)
+POST {{api}}/deliveries
+X-User-Id: {{dispatcher}}
+Content-Type: application/json
+
+{
+  "destination": "House 1, Street 2, G-11, Islamabad",
+  "promisedAt": "2030-01-01T12:00:00Z"
+}
+
+### Create delivery - invalid -> 400 with field errors
+POST {{api}}/deliveries
+X-User-Id: {{dispatcher}}
+Content-Type: application/json
+
+{
+  "destination": "abc"
+}
+
+### Support tries to assign -> 403
+POST {{api}}/deliveries/1/assign
+X-User-Id: {{support}}
+Content-Type: application/json
+
+{ "driverId": 1, "expectedVersion": 0 }
+
+### Assign pending delivery 1 to Ali -> 200 (use the version from the board)
+POST {{api}}/deliveries/1/assign
+X-User-Id: {{dispatcher}}
+Content-Type: application/json
+
+{ "driverId": 1, "expectedVersion": 0 }
+
+### Assign to an unavailable driver (Usman) -> 422 DRIVER_UNAVAILABLE
+POST {{api}}/deliveries/3/assign
+X-User-Id: {{dispatcher}}
+Content-Type: application/json
+
+{ "driverId": 4, "expectedVersion": 0 }
+
+### Stale version -> 409 CONCURRENCY_CONFLICT
+POST {{api}}/deliveries/3/assign
+X-User-Id: {{dispatcher}}
+Content-Type: application/json
+
+{ "driverId": 1, "expectedVersion": 99 }
+
+### Reassign without reason -> 400 REASON_REQUIRED (delivery 5 is assigned to Usman who is sick)
+POST {{api}}/deliveries/5/assign
+X-User-Id: {{dispatcher}}
+Content-Type: application/json
+
+{ "driverId": 2, "expectedVersion": 1 }
+
+### Reassign with reason -> 200, history keeps Usman
+POST {{api}}/deliveries/5/assign
+X-User-Id: {{dispatcher}}
+Content-Type: application/json
+
+{ "driverId": 2, "reason": "Usman called in sick", "expectedVersion": 1 }
+
+### Dispatcher tries to change driver of In Transit delivery 6 -> 422 DELIVERY_IN_TRANSIT_LOCKED
+POST {{api}}/deliveries/6/assign
+X-User-Id: {{dispatcher}}
+Content-Type: application/json
+
+{ "driverId": 1, "reason": "Trying anyway", "expectedVersion": 2 }
+
+### Supervisor marks Sana (driver 3) unavailable -> delivery 6 flagged "handover needed"
+PUT {{api}}/drivers/3/availability
+X-User-Id: {{supervisor}}
+Content-Type: application/json
+
+{ "availability": "Unavailable", "expectedVersion": 1 }
+
+### Supervisor handover of In Transit delivery 6 -> 200 (Handover event in history)
+POST {{api}}/deliveries/6/assign
+X-User-Id: {{supervisor}}
+Content-Type: application/json
+
+{ "driverId": 1, "reason": "Sana's bike broke down, Ali picks up the parcel", "expectedVersion": 2 }
+
+### Status: Delivered -> InTransit (old/delayed update) -> 422 INVALID_STATUS_TRANSITION
+POST {{api}}/deliveries/8/status
+X-User-Id: {{dispatcher}}
+Content-Type: application/json
+
+{ "status": "InTransit", "expectedVersion": 4 }
+
+### Reset demo data (supervisor only)
+POST {{api}}/demo/reset
+X-User-Id: {{supervisor}}

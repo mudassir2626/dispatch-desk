@@ -1,0 +1,11 @@
+# .NET
+bin/
+obj/
+*.user
+.vs/
+TestResults/
+
+# Angular
+frontend/dispatch-ui/node_modules/
+frontend/dispatch-ui/dist/
+frontend/dispatch-ui/.angular/

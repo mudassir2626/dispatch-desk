@@ -1,0 +1,7 @@
+<router-outlet />
+
+<div class="toasts" aria-live="polite">
+  @for (t of toast.toasts(); track t.id) {
+    <div class="toast toast-{{ t.kind }}" (click)="toast.dismiss(t.id)">{{ t.text }}</div>
+  }
+</div>
